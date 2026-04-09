@@ -1,0 +1,421 @@
+# StockFlow Database Schema - Entity Relationship Diagram (Text Format)
+
+## Core Entities Overview
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         STOCKFLOW DATABASE SCHEMA                        │
+│                    Multi-Tenant Inventory Management                     │
+└─────────────────────────────────────────────────────────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════
+
+TENANT & AUTH LAYER
+═══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────┐
+│     COMPANIES       │ (Root entity for multi-tenancy)
+├─────────────────────┤
+│ id (PK)            │
+│ name               │
+│ slug (UNIQUE)      │
+│ contact_email      │
+│ is_active          │
+│ subscription_tier  │
+│ created_at         │
+│ deleted_at         │
+└─────────────────────┘
+         │
+         │ 1:N
+         ├──────────────────────────────────────┐
+         │                                       │
+         ▼                                       ▼
+┌─────────────────────┐                ┌─────────────────────┐
+│       USERS         │                │    WAREHOUSES       │
+├─────────────────────┤                ├─────────────────────┤
+│ id (PK)            │                │ id (PK)             │
+│ company_id (FK)    │                │ company_id (FK)     │
+│ email              │                │ name                │
+│ password_hash      │                │ code (UNIQUE)       │
+│ role               │                │ address             │
+│ is_active          │                │ is_active           │
+│ created_at         │                │ capacity_limit      │
+└─────────────────────┘                │ created_at          │
+                                       │ deleted_at          │
+                                       └─────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════
+
+PRODUCT CATALOG LAYER
+═══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────┐
+│  PRODUCT_CATEGORIES     │
+├─────────────────────────┤
+│ id (PK)                │
+│ company_id (FK)        │
+│ name                   │
+│ parent_category_id (FK)│ ←─┐ (Self-referencing for hierarchy)
+│ default_low_stock      │   │
+│ created_at             │   │
+└─────────────────────────┘   │
+         │                    │
+         │ 1:N                │ N:1
+         ▼                    │
+┌─────────────────────────────┘
+│
+│
+▼
+┌─────────────────────────────────────────────────┐
+│                    PRODUCTS                     │
+├─────────────────────────────────────────────────┤
+│ id (PK)                                        │
+│ company_id (FK) ──────────► COMPANIES          │
+│ category_id (FK) ─────────► PRODUCT_CATEGORIES │
+│ name                                           │
+│ sku (UNIQUE per company)                       │
+│ description                                    │
+│ price (DECIMAL)                                │
+│ cost (DECIMAL)                                 │
+│ is_bundle (BOOLEAN)                            │
+│ is_active                                      │
+│ barcode                                        │
+│ created_at                                     │
+│ deleted_at                                     │
+└─────────────────────────────────────────────────┘
+         │                              │
+         │ N:M (for bundles)            │ N:M (suppliers)
+         ▼                              ▼
+┌─────────────────────────┐    ┌──────────────────────────┐
+│ PRODUCT_BUNDLE_ITEMS    │    │   PRODUCT_SUPPLIERS      │
+├─────────────────────────┤    ├──────────────────────────┤
+│ id (PK)                │    │ id (PK)                  │
+│ bundle_product_id (FK) │    │ product_id (FK)          │
+│ component_product_id   │    │ supplier_id (FK)         │
+│ quantity               │    │ supplier_sku             │
+│ created_at             │    │ unit_cost                │
+└─────────────────────────┘    │ minimum_order_quantity   │
+   (e.g., Gift Box              │ is_preferred             │
+    contains 3 Widgets)         │ created_at               │
+                               └──────────────────────────┘
+                                         │
+                                         │ N:1
+                                         ▼
+                               ┌──────────────────────────┐
+                               │      SUPPLIERS           │
+                               ├──────────────────────────┤
+                               │ id (PK)                  │
+                               │ company_id (FK)          │
+                               │ name                     │
+                               │ contact_email            │
+                               │ payment_terms            │
+                               │ lead_time_days           │
+                               │ is_active                │
+                               │ created_at               │
+                               │ deleted_at               │
+                               └──────────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════
+
+INVENTORY MANAGEMENT LAYER
+═══════════════════════════════════════════════════════════════════════════
+
+┌────────────────────────────────────────────┐
+│            INVENTORY                       │ (Current snapshot)
+├────────────────────────────────────────────┤
+│ id (PK)                                   │
+│ product_id (FK) ────────► PRODUCTS        │
+│ warehouse_id (FK) ──────► WAREHOUSES      │
+│ quantity                                  │
+│ reserved_quantity                         │
+│ available_quantity (GENERATED COLUMN)     │ = quantity - reserved
+│ low_stock_threshold                       │
+│ reorder_point                             │
+│ last_counted_at                           │
+│ created_at                                │
+│ updated_at                                │
+│                                           │
+│ UNIQUE(product_id, warehouse_id)          │
+└────────────────────────────────────────────┘
+         │
+         │ 1:N (audit trail)
+         ▼
+┌────────────────────────────────────────────────────┐
+│         INVENTORY_MOVEMENTS                        │ (Complete history)
+├────────────────────────────────────────────────────┤
+│ id (PK)                                           │
+│ product_id (FK) ────────► PRODUCTS                │
+│ warehouse_id (FK) ──────► WAREHOUSES              │
+│ movement_type (PURCHASE/SALE/TRANSFER/ADJUSTMENT) │
+│ quantity (+/-)                                     │
+│ previous_quantity                                  │
+│ new_quantity                                       │
+│ reference_type                                     │
+│ reference_id                                       │
+│ notes                                              │
+│ performed_by (FK) ───────► USERS                  │
+│ created_at                                         │
+└────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────┐
+│      WAREHOUSE_TRANSFERS                    │
+├─────────────────────────────────────────────┤
+│ id (PK)                                    │
+│ product_id (FK) ────────► PRODUCTS         │
+│ from_warehouse_id (FK) ──► WAREHOUSES      │
+│ to_warehouse_id (FK) ────► WAREHOUSES      │
+│ quantity                                   │
+│ status (pending/in_transit/completed)      │
+│ initiated_by (FK) ───────► USERS           │
+│ completed_by (FK) ───────► USERS           │
+│ notes                                      │
+│ created_at                                 │
+│ completed_at                               │
+└─────────────────────────────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════
+
+SALES & ANALYTICS LAYER
+═══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────┐
+│        SALES_ORDERS                     │
+├─────────────────────────────────────────┤
+│ id (PK)                                │
+│ company_id (FK) ──────► COMPANIES      │
+│ order_number (UNIQUE)                  │
+│ warehouse_id (FK) ────► WAREHOUSES     │
+│ customer_name                          │
+│ status (pending/shipped/delivered)     │
+│ total_amount                           │
+│ order_date                             │
+│ created_at                             │
+└─────────────────────────────────────────┘
+         │
+         │ 1:N
+         ▼
+┌─────────────────────────────────────────┐
+│      SALES_ORDER_ITEMS                  │
+├─────────────────────────────────────────┤
+│ id (PK)                                │
+│ order_id (FK) ──────► SALES_ORDERS     │
+│ product_id (FK) ────► PRODUCTS         │
+│ quantity                               │
+│ unit_price                             │
+│ subtotal                               │
+│ created_at                             │
+└─────────────────────────────────────────┘
+         │
+         │ (Aggregated into)
+         ▼
+┌──────────────────────────────────────────────────┐
+│   PRODUCT_SALES_ANALYTICS (Materialized View)   │
+├──────────────────────────────────────────────────┤
+│ product_id                                      │
+│ warehouse_id                                    │
+│ order_count_30d                                 │
+│ total_quantity_30d                              │
+│ avg_quantity_per_order                          │
+│ avg_daily_sales (for stockout calculation)      │
+│ last_sale_date                                  │
+└──────────────────────────────────────────────────┘
+         ↑
+         │ (Refreshed hourly for performance)
+         │
+
+═══════════════════════════════════════════════════════════════════════════
+
+AUDIT & SYSTEM LAYER
+═══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────┐
+│           AUDIT_LOGS                    │
+├─────────────────────────────────────────┤
+│ id (PK)                                │
+│ company_id (FK) ──────► COMPANIES      │
+│ user_id (FK) ─────────► USERS          │
+│ action (CREATE/UPDATE/DELETE)          │
+│ entity_type (Product/Order/etc)        │
+│ entity_id                              │
+│ old_values (JSONB)                     │
+│ new_values (JSONB)                     │
+│ ip_address                             │
+│ user_agent                             │
+│ created_at                             │
+└─────────────────────────────────────────┘
+
+┌─────────────────────────────────────────┐
+│         SYSTEM_CONFIG                   │
+├─────────────────────────────────────────┤
+│ id (PK)                                │
+│ company_id (FK) ──────► COMPANIES      │
+│ config_key (UNIQUE)                    │
+│ config_value (JSONB)                   │
+│ description                            │
+│ updated_by (FK) ───────► USERS         │
+│ created_at                             │
+│ updated_at                             │
+└─────────────────────────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════
+
+KEY RELATIONSHIPS SUMMARY
+═══════════════════════════════════════════════════════════════════════════
+
+COMPANIES (Root)
+  ├─ 1:N → USERS
+  ├─ 1:N → WAREHOUSES
+  ├─ 1:N → PRODUCTS
+  ├─ 1:N → PRODUCT_CATEGORIES
+  ├─ 1:N → SUPPLIERS
+  └─ 1:N → SALES_ORDERS
+
+PRODUCTS
+  ├─ 1:N → INVENTORY (one per warehouse)
+  ├─ N:M → SUPPLIERS (via PRODUCT_SUPPLIERS)
+  ├─ N:M → PRODUCTS (via PRODUCT_BUNDLE_ITEMS for bundles)
+  └─ 1:N → SALES_ORDER_ITEMS
+
+WAREHOUSES
+  ├─ 1:N → INVENTORY
+  └─ 1:N → WAREHOUSE_TRANSFERS (from/to)
+
+INVENTORY
+  └─ 1:N → INVENTORY_MOVEMENTS (audit trail)
+
+═══════════════════════════════════════════════════════════════════════════
+
+INDEXES (Performance Critical)
+═══════════════════════════════════════════════════════════════════════════
+
+Companies:
+  - idx_companies_active ON (is_active) WHERE deleted_at IS NULL
+  - idx_companies_slug ON (slug)
+
+Products:
+  - idx_products_company ON (company_id)
+  - idx_products_sku ON (company_id, sku)
+  - idx_products_active ON (company_id, is_active) WHERE deleted_at IS NULL
+
+Inventory:
+  - idx_inventory_product ON (product_id)
+  - idx_inventory_warehouse ON (warehouse_id)
+  - idx_inventory_low_stock ON (warehouse_id, product_id) 
+    WHERE quantity <= COALESCE(low_stock_threshold, 10)
+
+Inventory Movements:
+  - idx_movements_product ON (product_id)
+  - idx_movements_created ON (created_at DESC)
+
+Sales Analytics (Materialized View):
+  - idx_sales_analytics_product_warehouse ON (product_id, warehouse_id)
+
+═══════════════════════════════════════════════════════════════════════════
+
+CONSTRAINTS & VALIDATION
+═══════════════════════════════════════════════════════════════════════════
+
+✓ SKU unique per company (not global)
+✓ Price/Cost must be >= 0
+✓ Reserved quantity <= total quantity
+✓ Bundle cannot contain itself
+✓ Transfer source != destination warehouse
+✓ Email unique per company for users
+✓ Soft deletes with deleted_at timestamp
+✓ Foreign key cascades for cleanup
+
+═══════════════════════════════════════════════════════════════════════════
+
+SCALABILITY FEATURES
+═══════════════════════════════════════════════════════════════════════════
+
+1. PARTITIONING
+   - inventory_movements: Partitioned by created_at (monthly)
+   - audit_logs: Partitioned by created_at (monthly)
+
+2. MATERIALIZED VIEWS
+   - product_sales_analytics: Refreshed hourly
+   - Reduces real-time calculation overhead
+
+3. ARCHIVAL STRATEGY
+   - Data older than 12 months moved to archive tables
+   - Improves query performance on active data
+
+4. CACHING LAYER (Not in DB)
+   - Redis cache for inventory levels
+   - Invalidated on inventory_movements
+
+═══════════════════════════════════════════════════════════════════════════
+```
+
+## Data Flow Examples
+
+### 1. Product Creation Flow
+```
+1. User creates Product
+   → INSERT into products table
+   
+2. System creates initial Inventory record
+   → INSERT into inventory table (one per warehouse)
+   
+3. Audit log created
+   → INSERT into audit_logs
+   
+4. Initial inventory movement recorded
+   → INSERT into inventory_movements (type: PURCHASE)
+```
+
+### 2. Low Stock Alert Flow
+```
+1. Query product_sales_analytics (materialized view)
+   → Get avg_daily_sales per product/warehouse
+   
+2. JOIN with inventory table
+   → Get current_stock and threshold
+   
+3. Calculate days_until_stockout
+   → current_stock / avg_daily_sales
+   
+4. JOIN with product_suppliers and suppliers
+   → Get reorder information
+   
+5. Filter where:
+   → current_stock <= threshold
+   → days_until_stockout <= threshold_days
+   → has recent sales activity
+   
+6. Return alerts with supplier details
+```
+
+### 3. Sales Order Processing
+```
+1. Create sales_order
+   → INSERT into sales_orders
+   
+2. Create order items
+   → INSERT into sales_order_items
+   
+3. Update inventory (decrement)
+   → UPDATE inventory SET quantity = quantity - sold_qty
+   
+4. Record inventory movement
+   → INSERT into inventory_movements (type: SALE)
+   
+5. Refresh analytics (async)
+   → REFRESH MATERIALIZED VIEW product_sales_analytics
+```
+
+## Design Principles
+
+1. **Normalization**: Tables are in 3NF (Third Normal Form)
+2. **Denormalization**: Strategic use of generated columns and materialized views
+3. **Multi-Tenancy**: company_id in every major table
+4. **Soft Deletes**: deleted_at for recoverability
+5. **Audit Trail**: Complete history in movements table
+6. **Performance**: Indexes on all foreign keys and query patterns
+7. **Constraints**: Database-level validation of business rules
+8. **Scalability**: Partitioning and archival strategies
+
+---
+
+*For SQL implementation, see part2_database_design.sql*
